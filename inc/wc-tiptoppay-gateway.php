@@ -464,7 +464,7 @@ class WC_TipTopPay_Gateway extends WC_Payment_Gateway
             'kassa_enabled'    => array(
                 'title'   => esc_html__('Enable/Disable', 'woocommerce'),
                 'type'    => 'checkbox',
-                'label'   => esc_html__('Включить отправку данных для онлайн-кассы (по 54-ФЗ)', 'woocommerce'),
+                'label'   => esc_html__('Включить отправку данных для онлайн-кассы', 'woocommerce'),
                 'default' => 'no'
             ),
             'inn'              => array(
@@ -559,7 +559,7 @@ class WC_TipTopPay_Gateway extends WC_Payment_Gateway
                 'title'       => esc_html__('Статус которым пробивать 2ой чек при отгрузке товара или выполнении услуги', 'woocommerce'),
                 'type'        => 'select',
                 'class'       => 'wc-enhanced-select',
-                'description' => esc_html__('Согласно ФЗ-54 владельцы онлайн-касс должны формировать чеки для зачета и предоплаты. Отправка второго чека возможна только при следующих способах расчета: Предоплата, Предоплата 100%, Аванс', 'woocommerce'),
+                'description' => '',
                 'default'     => 'wc-pay_delivered',
                 'desc_tip'    => true,
                 'options'     => $array_status,

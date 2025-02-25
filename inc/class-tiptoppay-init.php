@@ -171,7 +171,9 @@ class TipTopPay_Init
         $data['skin']        = $options->skin;
         $data['invoiceId']   = $order_id;
         $data['email']       = $current_user->user_email;
-        $data['data']        = $options->kassa_enabled == 'yes' ? $kassa_array : [];
+        if ($options->kassa_enabled == 'yes') {
+          $data['data'] = $kassa_array;
+        }
         
         return array(
             'data'       => $data,
