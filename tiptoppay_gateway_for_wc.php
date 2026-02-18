@@ -3,7 +3,7 @@
    * Plugin Name: TipTopPay Gateway for WooCommerce
    * Plugin URI: https://tiptoppay.kz/
    * Description: Extends WooCommerce with TipTopPay Gateway.
-   * Version: 1.0.3
+   * Version: 1.0.4
    * Author: TipTop Pay
    * Author URI: https://tiptoppay.kz/
    * License: GPL v2 or later
