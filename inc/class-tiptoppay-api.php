@@ -4,6 +4,12 @@
   
   class TipTopPay_Api
   {
+    private $enabledDMS;
+    private $status_chancel;
+    private $status_pay;
+    private $api_pass;
+    private $DMS_AU_status;
+    private $public_id;
     
     public function __construct($enabledDMS, $statusChancel, $statusPay, $apiPass, $DMS_AU_status, $publicID)
     {
@@ -17,24 +23,29 @@
     
     public function processRequest()
     {
-      $action = sanitize_text_field($_GET['action']);
-      $request = [
-        'Data' => sanitize_text_field($_POST['Data']),
-        'TransactionId' => sanitize_text_field($_POST['TransactionId']),
-        'AccountId' => sanitize_text_field($_POST['AccountId']),
-        'CardExpDate' => sanitize_text_field($_POST['CardExpDate']),
-        'CardLastFour' => sanitize_text_field($_POST['CardLastFour']),
-        'CardType' => sanitize_text_field($_POST['CardType']),
-        'Token' => sanitize_text_field($_POST['Token']),
-        'InvoiceId' => sanitize_text_field($_POST['InvoiceId']),
-        'Type' => sanitize_text_field($_POST['Type']),
-        'Url' => sanitize_text_field($_POST['Url']),
-        'Amount' => sanitize_text_field($_POST['Amount'])
-      ];
-      
-      if (empty($request))
+      if (!$this->hasValidSignature()) {
+        exit('{"error":"access denied"}');
+      }
+
+      if (empty($_POST)) {
         exit('{"error":"empty request"}');
-      
+      }
+
+      $action = sanitize_text_field($_GET['action'] ?? '');
+      $request = [
+        'Data' => sanitize_text_field($_POST['Data'] ?? ''),
+        'TransactionId' => sanitize_text_field($_POST['TransactionId'] ?? ''),
+        'AccountId' => sanitize_text_field($_POST['AccountId'] ?? ''),
+        'CardExpDate' => sanitize_text_field($_POST['CardExpDate'] ?? ''),
+        'CardLastFour' => sanitize_text_field($_POST['CardLastFour'] ?? ''),
+        'CardType' => sanitize_text_field($_POST['CardType'] ?? ''),
+        'Token' => sanitize_text_field($_POST['Token'] ?? ''),
+        'InvoiceId' => sanitize_text_field($_POST['InvoiceId'] ?? ''),
+        'Type' => sanitize_text_field($_POST['Type'] ?? ''),
+        'Url' => sanitize_text_field($_POST['Url'] ?? ''),
+        'Amount' => $_POST['Amount'] ?? ''
+      ];
+
       switch ($action) {
         case 'check':
           $this->processCheckAction($request);
@@ -62,24 +73,36 @@
       
       die();
     }
+
+    private function hasValidSignature()
+    {
+      $signature = $_SERVER['HTTP_CONTENT_HMAC'] ?? '';
+      if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !is_string($signature) || $signature === '' || !is_string($this->api_pass) || $this->api_pass === '') {
+        return false;
+      }
+
+      $body = file_get_contents('php://input');
+      if ($body === false || $body === '') {
+        return false;
+      }
+
+      $expected = base64_encode(hash_hmac('sha256', $body, $this->api_pass, true));
+
+      return hash_equals($expected, $signature);
+    }
     
     public function processCheckAction($request)
     {
-      
-      if (!empty($request['Data'])) {
-        $request_data = json_decode(stripslashes($request['Data']), true);
-        
-        if (isset($request_data['add_payment_method']) && $request_data['add_payment_method'] == 1) {
-          echo json_encode(array('code' => 0));
-          
-          return;
-        }
+      if (($request['InvoiceId'] ?? '') === '' && $this->isCardBinding($request)) {
+        echo json_encode(array('code' => 0));
+        return;
       }
       
       $order = self::getOrder($request);
       
       if (!$order) {
-        die();
+        echo json_encode(array('code' => 10));
+        return;
       }
       
       $data['code'] = 0;
@@ -117,18 +140,27 @@
     
     private function processSuccessAction($request)
     {
-      
-      $order = $this->getOrder($request);
-      $DMS_TYPE = $this->enabledDMS;
-      
-      if ($DMS_TYPE == 'yes') {
-        if ($order) {
-          $order->update_status($this->DMS_AU_status);
+      $isCardBinding = $request['InvoiceId'] === '' && !empty($request['AccountId']) && $this->isCardBinding($request);
+
+      if (!$isCardBinding) {
+        $order = $this->getOrder($request);
+        if (!$order) {
+          echo json_encode(array('code' => 10));
+          return;
         }
-      } else {
-        $order->update_status($this->status_pay);
-        $order->payment_complete();
-        $order->add_order_note(sprintf('Payment approved (TransactionID: %s)', json_encode($request['TransactionId'])));
+
+        if (!$this->isCorrectSum($request, $order)) {
+          echo json_encode(array('code' => 12));
+          return;
+        }
+
+        if ($this->enabledDMS == 'yes') {
+          $order->update_status($this->DMS_AU_status);
+        } else {
+          $order->update_status($this->status_pay);
+          $order->payment_complete();
+          $order->add_order_note(sprintf('Payment approved (TransactionID: %s)', json_encode($request['TransactionId'])));
+        }
       }
       
       /** СОЗДАНИЕ ТОКЕНА */
@@ -173,24 +205,19 @@
           $token->save();
         }
         
-        $request_data = json_decode(stripslashes($request['Data']), true);
-        
-        if (isset($request_data['add_payment_method']) && $request_data['add_payment_method'] == 1) {
-          if ($request['Data']) {
-            $auth = base64_encode($this->public_id . ":" . $this->api_pass);
-            wp_remote_post('https://api.tiptoppay.kz/payments/void', array(
-              'timeout' => 30,
-              'redirection' => 5,
-              'httpversion' => '1.0',
-              'blocking' => true,
-              'headers' => array('Authorization' => 'Basic ' . $auth, 'Content-Type' => 'application/json'),
-              'body' => json_encode(array('TransactionId' => $request['TransactionId'])),
-              'cookies' => array()
-            ));
-          }
+        if ($isCardBinding) {
+          $auth = base64_encode($this->public_id . ":" . $this->api_pass);
+          wp_remote_post('https://api.tiptoppay.kz/payments/void', array(
+            'timeout' => 30,
+            'redirection' => 5,
+            'httpversion' => '1.0',
+            'blocking' => true,
+            'headers' => array('Authorization' => 'Basic ' . $auth, 'Content-Type' => 'application/json'),
+            'body' => json_encode(array('TransactionId' => $request['TransactionId'])),
+            'cookies' => array()
+          ));
         }
-        
-        
+
       }
       
       /** КОНЕЦ - СОЗДАНИЕ ТОКЕНА */
@@ -211,19 +238,30 @@
     private function processConfirmAction($request)
     {
       $order = self::getOrder($request);
-      if ($order) {
-        $order->update_status($this->status_pay);
+      if (!$order) {
+        echo json_encode(array('code' => 10));
+        return;
       }
-      $data['code'] = 0;
-      echo json_encode($data);
+
+      if (!$this->isCorrectSum($request, $order)) {
+        echo json_encode(array('code' => 12));
+        return;
+      }
+
+      $order->update_status($this->status_pay);
+      echo json_encode(array('code' => 0));
     }
     
     public static function getOrder($request)
     {
-      global $woocommerce;
-      $order = new WC_Order($request['InvoiceId']);
-      
-      return $order;
+      $invoiceId = $request['InvoiceId'] ?? '';
+      if ((!is_string($invoiceId) && !is_int($invoiceId)) || !ctype_digit((string) $invoiceId) || (int) $invoiceId <= 0) {
+        return false;
+      }
+
+      $order = wc_get_order($invoiceId);
+
+      return $order instanceof WC_Order ? $order : false;
     }
     
     private function processReceiptAction($request)
@@ -237,6 +275,10 @@
       $url = $request['Url'];
       $note = 'Ссылка на чек ' . $Type . ': ' . esc_url($url);
       $order = self::getOrder($request);
+      if (!$order) {
+        echo json_encode(array('code' => 10));
+        return;
+      }
       $var = $order->add_order_note($note, 1);
       $order->save();
       $data['code'] = 0;
@@ -246,10 +288,21 @@
     
     private function isCorrectSum($request, $order)
     {
-      $sum = $request['Amount'];
-      $paymentSum = $order->get_total();
-      
-      return round($paymentSum, 2) == round($sum, 2);
+      $sum = $request['Amount'] ?? '';
+      if (!is_string($sum) || !preg_match('/\A[0-9]+(?:\.[0-9]{1,2})?\z/', $sum)) {
+        return false;
+      }
+
+      return round((float) $order->get_total(), 2) === (float) $sum;
+    }
+
+    private function isCardBinding($request)
+    {
+      $data = json_decode(stripslashes($request['Data'] ?? ''), true);
+
+      $marker = $data['Metadata']['add_payment_method'] ?? $data['add_payment_method'] ?? null;
+
+      return $marker === 1 || $marker === '1';
     }
     
     private function isCorrectOrderID($order, $request)
